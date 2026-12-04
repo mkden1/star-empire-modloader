@@ -19,14 +19,14 @@ mods/
                          "order": 0, "enabled": true}  (all optional but the description; see "The mod picker" below)
     Client.py.patch     changes to the dev's Client.py (one patch file per game file: <File>.py.patch)
     render_mixin.py.patch
-    chat_suggest.py     the mod's own code ...
-    test_chat_suggest.py ... and its tests
+    range_rings.py      the mod's own code ...
+    test_range_rings.py ... and its tests
     (a web asset, a data file)   anything else the mod's modules read from their own folder
 ```
 
 A mod folder is the whole mod: its patches, its modules, its tests, its data. Every folder with `.py` files in it is put
 on `sys.path` (switched-off mods too: another mod's module may import it), so the dev's patched code just says
-`import chat_suggest` and the tests can import each other. A folder with no patch is a library other mods use
+`import range_rings` and the tests can import each other. A folder with no patch is a library other mods use
 (`scan_archive`: the scan dashboard and its web assets). Code that needs the client's folders asks `modloader`
 (`modloader.REPO_DIR`, and `modloader.PROJECT_DIR` for the shared `scan_data/`), never its own `__file__`, so a mod can
 be moved without breaking it.
@@ -44,12 +44,12 @@ A unified diff without line numbers. Each hunk says "find these lines, change th
 ```
 @@ a label that shows up in messages @@
  import capture_settings_panel  # MOD: the ESC menu's Data Capture page      <- context: must match exactly once
-+import chat_suggest  # MOD: suggest system names while typing /ap            <- added
++import range_rings  # MOD: range rings around the ship                      <- added
  import pump_watch                                                           <- context
 
 @@ the zoom floor @@
 -    CAM_MIN_ZOOM = 0.10                                                     <- replaced (must match)
-+    CAM_MIN_ZOOM = 0.05
++    CAM_MIN_ZOOM = 0.025
 ```
 
 * A line starting with a space is context, `-` is removed, `+` is added. A blank context line is a single space
@@ -68,7 +68,7 @@ A unified diff without line numbers. Each hunk says "find these lines, change th
 The client still starts: a mod whose hunk no longer matches (or matches twice), or whose edits overlap another
 mod's, is switched off **as a whole**, together with any mod that `requires` it. You get a message box when the
 client starts and the reason in `mods_report.txt` (repo root), for example
-`Client.py: anchor not found for mods/chat_suggest/Client.py.patch:7 [import chat_suggest ...]`.
+`Client.py: anchor not found for mods/range_rings/Client.py.patch:7 [import range_rings ...]`.
 
 1. `custom_build\python.exe -I _internal\modloader.py` prints the same report (exit code 1 when a mod was
    switched off), and `_internal/test_mods_apply.py` fails with the report, so the suite catches it too. In the
@@ -78,10 +78,33 @@ client starts and the reason in `mods_report.txt` (repo root), for example
 3. Run the check again, then the suite (`custom_build\python.exe custom_build\run_tests.py`, which compares the
    failures with the dev's own known ones). A dev test that fails with `STAR_EMPIRE_NO_MODS=1` too is not ours.
 
+## When a mod's hooks still apply but no longer fit (the safety net, `_internal/modguard.py`)
+
+The anchor check above only sees patches. A hook that still applies can fail when the game's function changes under it: a
+wrapper that names three arguments where the game now passes four raises before its first line runs (v0.5.89.1 did exactly
+that to `inventory_filter` and the client died right after login). So the loader also, on every real start:
+
+* **checks every wrapper before the window opens.** A function with `__wrapped__` set whose code is a mod's is compared with
+  the function it wraps; one that cannot take every call the game's function takes switches its mod off and restarts the game
+  once (if it cannot restart, the game's own function is put back for that run). So: **always set `__wrapped__`** on a wrapper
+  (the check only sees those; `functools.wraps` does it) and **pass unknown arguments on** (`def wrapper(self, a, *args, **kwargs):
+  ... return original(self, a, *args, **kwargs)`). `check_wrappers` also runs in the suite (`test_modguard.py`), so an update that
+  breaks a wrapper fails a test with the wrapper's name.
+* **catches the crash that ends the game** (an uncaught exception in the world window's thread or the main thread) and writes down
+  which mod it was, when it can tell: the frame that raised is the mod's code or a line the mod's patch added, a call that failed
+  to bind its arguments names a mod's function, or the mod's code called the function that raised. That mod is off from the next
+  start (message box, `mods_report.txt`, the Mods page shows the reason).
+* **safe mode**: two crashes in a row nobody could be blamed for start the game with every mod off, once.
+
+`mods_auto_off.json` (repo root) remembers what is off, with fingerprints of the game and of the mod's own files: it comes back by
+itself when either changes, and deleting the file brings every mod back. `mods_crash.json` holds the last crashes. A native crash
+(no Python traceback) cannot be attributed and is not counted. `STAR_EMPIRE_NO_MODGUARD=1` turns all of this off.
+
 ## Switches
 
 * `STAR_EMPIRE_NO_MODS=1` -- run the game exactly as the dev shipped it ("is this bug mine or the dev's?").
-* `STAR_EMPIRE_DISABLE_MODS=chat_suggest,galaxy_map` -- turn named mods off.
+* `STAR_EMPIRE_NO_MODGUARD=1` -- no safety net (no wrapper check, no crash attribution, no safe mode).
+* `STAR_EMPIRE_DISABLE_MODS=range_rings,galaxy_map` -- turn named mods off.
 * `"enabled": false` in a mod's `mod.json` -- the same, kept.
 
 ## Rules
@@ -94,7 +117,7 @@ client starts and the reason in `mods_report.txt` (repo root), for example
 * Mods are picked one by one, so a mod must work with only what it `requires`. Anything it imports at module level from
   ANOTHER mod's folder (or imports in a line its patch adds to the dev's file) goes in `mod.json`'s `requires`; shared
   helpers live in the `core` mod (`capture_settings`, `scan_paths`, `scan_writer`, `scan_file_lock`, `scan_data`,
-  `target_info`, `window_geometry`, `construction_stock`, `station_bodies`), not in a mod that is a feature. Two ways a
+  `target_info`, `window_geometry`, `construction_stock`, `station_bodies`, `relaunch`, `mod_digest`), not in a mod that is a feature. Two ways a
   mod used to need much more than it uses, both fixed: it imported a helper from a feature mod (the Ship Layouts window
   took its move / resize helpers from the galaxy map's module; the scan archive and the map took the file READERS from
   the recorder mods, which meant installing every recorder to read their files), and it used another mod's state without
@@ -222,25 +245,28 @@ goes in and refuses saved logins, logs and settings. The loader looks for the ga
 |---|---|---|---|
 | [`asset_watch`](asset_watch/README.md) | Times every image the window loads on demand (asset_watch.py). | 1 in Client |  |
 | [`autopilot_eta`](autopilot_eta/README.md) | The autopilot banner's 'ETA m:ss' (autopilot_eta.py, autopilot_route_sim.py). | 2 in Client | render_alias |
-| [`chat_suggest`](chat_suggest/README.md) | Suggests system names (favourites first) while you type /ap in the chat (chat_suggest.py). | 3 in Client |  |
+| [`change_mods`](change_mods/README.md) | CHANGE MODS: a button under the login card that opens the mod picker and restarts the client when you apply other mods, and a note of the mods that changed since your last start (change_mods.py). | 1 in Client | core |
 | [`click_diag`](click_diag/README.md) | Click diagnostics: one client-log line per left click saying what was in range (click_diag.py). | 1 in Client | core |
 | [`colony_scan`](colony_scan/README.md) | Captures colony station setups and shuttle routes for the scan archive (colony_scan_logger.py, shuttle_route_capture.py). | 6 in Client | core |
 | [`combat_log`](combat_log/README.md) | The Combat Log window and floating damage numbers, with shooter attribution through the shield-effects matcher. | 16 in Client, render_mixin, shield_effects | damage_types |
 | [`construction_diag`](construction_diag/README.md) | Logs what the server sends about station construction (construction_diag.py). | 1 in Client |  |
 | [`construction_eta`](construction_eta/README.md) | Estimated time to complete for each Construction Bay project (construction_eta.py). | 1 in Client | render_alias, core |
 | [`construction_tooltip`](construction_tooltip/README.md) | What a selected Construction Bay blueprint costs against the station's stock (construction_tooltip.py). | 1 in Client | render_alias, core |
-| [`core`](core/README.md) | Shared helpers other mods import: the Data Capture switches (capture_settings), where scan_data/ lives (scan_paths), the off-thread file writer (scan_writer, scan_file_lock), the read side of every scan file (scan_data), the orbit figures (target_info), the move / resize / plate geometry of the HUD windows (window_geometry), the Construction Bay stock helpers (construction_stock) and which body a station is on (station_bodies). It changes nothing in the game by itself. | (library) |  |
+| [`core`](core/README.md) | Shared helpers other mods import: the Data Capture switches (capture_settings), where scan_data/ lives (scan_paths), the off-thread file writer (scan_writer, scan_file_lock), the read side of every scan file (scan_data), the orbit figures (target_info), the move / resize / plate geometry of the HUD windows (window_geometry), the Construction Bay stock helpers (construction_stock), which body a station is on (station_bodies) starting the client again once it has closed (relaunch) and a hash of what a mod folder holds (mod_digest). It changes nothing in the game by itself. | (library) |  |
 | [`crash_log_thread`](crash_log_thread/README.md) | crash_log writes the client log from a background thread, so file I/O cannot stall the game. | 5 in crash_log |  |
 | [`damage_types`](damage_types/README.md) | Imports the damage_types helpers that the combat log uses. | 1 in Client |  |
 | [`freeze_watchdog`](freeze_watchdog/README.md) | Stack dump into the log when a thread stalls (freeze_watchdog.py); heartbeats from the main loop and the renderer. | 4 in Client | core |
 | [`galaxy_map`](galaxy_map/README.md) | The galaxy map as a movable, resizable window (galaxy_map_window.py), the Survey view and the VIEW SCANS button (which needs the scan_archive mod and is left out without it). | 61 in Client, render_mixin | render_alias, core |
 | [`gc_watch`](gc_watch/README.md) | Logs garbage-collection pauses and freezes the heap after start-up (gc_watch.py). | 4 in Client |  |
 | [`inventory_filter`](inventory_filter/README.md) | FILTER buttons and a tab on the ship inventories and station Storage (inventory_filter.py). | 8 in Client, render_mixin | render_alias |
+| [`log_out`](log_out/README.md) | SWITCH USER: a button below the in-game ESC menu that lists your saved characters; pick one and the game restarts logged in as them (log_out.py). | 2 in Client | core |
+| [`mod_updates`](mod_updates/README.md) | MOD UPDATES: checks GitHub for newer versions of the mods and of the launcher (the modloader folder) and shows an ask-first bar on the login screen; the update button refreshes them and restarts to use them (mod_updates.py). | 1 in Client | core |
 | [`music_prefetch`](music_prefetch/README.md) | Reads the next music track ahead and times every track load (music_prefetch.py). | 1 in Client |  |
 | [`net_drain`](net_drain/README.md) | Time-boxes the network drain per frame and times each message handler (/profiler), so a backlog cannot freeze the window. | 4 in Client, protocol |  |
 | [`options_saver`](options_saver/README.md) | Keeps options.txt saves off the render thread (options_saver.py). | 3 in Client |  |
 | [`prefab_extras`](prefab_extras/README.md) | Station prefabs also keep docking/management permissions, storage caps and trade entries (prefab_extras.py). | 3 in Client | render_alias |
 | [`pump_watch`](pump_watch/README.md) | Times pygame.event.get() and keeps SDL's joystick detection off the render loop (pump_watch.py). Tells click_diag about each batch of events when that mod is installed. | 3 in Client |  |
+| [`quick_bars`](quick_bars/README.md) | QUICK BARS: extra quick action bars on screen, rebindable slot keys and game hotkeys, and saveable loadouts of the whole setup (quick_bars_window.py, extra_bars.py, quick_keys.py, loadout_ops.py). | 12 in Client, render_mixin | core |
 | [`range_rings`](range_rings/README.md) | Range rings around the ship: the weapon's reach and a configurable ring (range_rings.py). | 3 in Client | core |
 | [`render_alias`](render_alias/README.md) | Names render_mixin as _render_mixin_module for the install blocks at the end of Client.py. | 1 in Client |  |
 | [`scan_archive`](scan_archive/README.md) | The scan archive: the planet/station/bot dashboard (scan_dashboard.py, scan_planner.py, scan_stations.py, bot_activity.py, station_overview.py), the galaxy export and their web assets. A library: it reads the files the recorder mods write (through core's scan_data.py), so it works with whichever of scan_capture, colony_scan, station_logs and station_profile you installed; the galaxy map's VIEW SCANS button opens it. | (library) | core |
@@ -253,5 +279,6 @@ goes in and refuses saved logins, logs and settings. The loader looks for the ga
 | [`station_logs`](station_logs/README.md) | Station Logs tab: auto-backfill of older pages and capture of the rows (station_log_capture.py). | 9 in station_logs_client | core |
 | [`station_profile`](station_profile/README.md) | A snapshot of each player station when you undock (station_profile.py). | 2 in Client | core |
 | [`target_info`](target_info/README.md) | Planet orbit period and a gate's sun distance and bearing in the target panel. | 6 in Client | core |
+| [`ui_layouts`](ui_layouts/README.md) | UI LAYOUTS: save where the HUD's windows sit under a name and switch between the layouts, e.g. one per screen (ui_layouts_window.py). | 9 in Client | core |
 | [`ui_pages`](ui_pages/README.md) | ESC-menu pages: UI Panels (hide or show HUD panels), Data Capture (capture_settings_panel.py) and Mods (mods_page.py: which mods are loaded, and why one is not). | 40 in Client, render_mixin | core |
-| [`zoom_floor`](zoom_floor/README.md) | Zoom out to 0.05 instead of 0.10 (and the things that scale with the zoom range). | 6 in Client, render_mixin |  |
+| [`zoom_floor`](zoom_floor/README.md) | Zoom out to 0.025 instead of 0.10 (and the things that scale with the zoom range). | 9 in Client, render_mixin |  |
