@@ -33,10 +33,10 @@
 +        record_skills_data(skills, mastery_tree)
 
 @@ record_bot_state(bot_pid, sw._rc_bots.get(bot_pid), @@
-             stasis_red_secs_left = float(data.get("stasis_red_secs_left", 0.0)),
          )
 +        record_bot_state(bot_pid, sw._rc_bots.get(bot_pid),
 +                          {"username": getattr(sw, "_username", "")})
+         # Auto-select if nothing is selected yet — covers the
 
 @@ """Cache dock-dropdown options, keyed by system name (lower). @@
 -        """Cache dock-dropdown options, keyed by system name (lower)."""

@@ -69,6 +69,7 @@ DEFAULT_PLACE = {
     "stats": (("_stats_pos_x", None), ("_stats_pos_y", None)),
     "squad": (("_squad_pos_x", None), ("_squad_pos_y", None)),
     "squad_bars": (("_squad_bars_pos", None),),                 # v0.5.88: the squad's bars strip (squad_bars.py)
+    "drone_bar": (("_drone_bar_pos", None),),                   # v0.5.92: the drone bar (drone_bar.py)
     "minimap": (("_mm_pos_x", None), ("_mm_pos_y", None)),
     "coalition": (("_coalition_pos_x", None), ("_coalition_pos_y", None)),
     "friends": (("_friends_pos_x", None), ("_friends_pos_y", None)),

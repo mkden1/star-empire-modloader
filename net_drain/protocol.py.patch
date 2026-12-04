@@ -1,7 +1,10 @@
-# net_drain: patches to the game's protocol.py (generated from the dev's v0.5.84 text)
+# net_drain: patches to the game's protocol.py. Both hunks only ADD lines around the game's dispatch of a message, so
+# the game's own choice of which handlers get the arrival time stays the game's (v0.5.921 added SPACE_PROJECTILES to
+# it; the old hunk replaced that line and stopped fitting).
 
-@@ # Per-handler timing, active only while /profiler is running @@
--                if prefix == "SPACE_STATE ":
+@@ # Per-handler timing: start the clock @@
+             try:
+                 payload = line[len(prefix):]
 +                # Per-handler timing, active only while /profiler is running
 +                # (near-zero cost otherwise — one None check). network_drain /
 +                # network_queue_wait showed a single _poll_network() call
@@ -11,22 +14,14 @@
 +                # This attributes that time to the specific command keyword
 +                # so a repeat capture names the culprit instead of just
 +                # confirming "something is slow" again.
-+                #
-+                # SPACE_COMBAT_BATCH (v0.5.00) needs arrival_time the same
-+                # way SPACE_STATE already did -- kept as its own flag so
-+                # BOTH the profiled and un-profiled paths below stay in
-+                # sync with whichever prefixes the dispatch table actually
-+                # wires that way, instead of duplicating the tuple check.
 +                _prof = self._network_profile()
-+                _needs_arrival_time = prefix in (
-+                    "SPACE_STATE ", "SPACE_COMBAT_BATCH ")
++                _h_t0 = time.perf_counter() if _prof is not None else 0.0
+
+@@ # Per-handler timing: stop the clock @@
+                     handler(payload)
 +                if _prof is not None:
-+                    _h_t0 = time.perf_counter()
-+                    if _needs_arrival_time:
-+                        handler(payload, arrival_time)
-+                    else:
-+                        handler(payload)
 +                    _prof.record_external(
 +                        f"handler:{prefix.strip()}",
 +                        time.perf_counter() - _h_t0)
-+                elif _needs_arrival_time:
+             except Exception as e:
+                 # Log the full traceback to stderr — handler errors used
