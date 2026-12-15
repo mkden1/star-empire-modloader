@@ -12,7 +12,7 @@ FILTER buttons and a side tab on ship inventories and station Storage: sort, fil
 - In the tab: **SORT** by name, type, rarity or quantity (press again to reverse, once more to switch off).
 - **SHOW** everything, only what is fitted, or only what sits in the hold (in Storage: equipped / in storage).
 - **TYPE** and **RARITY** chips for the categories and tiers that window actually holds, in the tier's colour.
-- **LOADOUT**: pick a saved Ship Layout (needs the `ship_layouts` mod) and the window lists only the parts of that setup; **SELECT SHOWN** then selects what is listed so you can move it to another ship in one drag.
+- **LOADOUT**: pick a saved Ship Layout (needs the `ship_layouts` mod) and the window lists only the parts of that setup, whatever upgrade level they have (a layout's Granite Wall +6 also finds a +2 or a +9); **SELECT SHOWN** then selects what is listed so you can move it to another ship in one drag.
 
 ## Settings
 

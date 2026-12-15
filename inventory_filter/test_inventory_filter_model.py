@@ -372,6 +372,30 @@ class LoadoutTests(unittest.TestCase):
         self.assertEqual(progress["wasp"], (0, 0))
         self.assertEqual(m.loadout_progress([], None), [])
 
+    def test_upgrade_levels_are_ignored_when_matching(self):
+        # A layout saved with a +6 wall and a +7~50 thruster matches those parts at any upgrade level.
+        layout = {"id": "u", "name": "upgraded", "equipment": [
+            {"item_type": "granite_wall+6", "display_name": "Granite Wall +6"},
+            {"item_type": "stardust_thruster+7~50", "display_name": "Stardust Thruster +7"}]}
+        wanted = m.wanted_from_layout(layout)
+        self.assertEqual(sorted(wanted.needs), ["granite_wall", "stardust_thruster"])
+        self.assertEqual(wanted.needs["granite_wall"].name, "Granite Wall")
+        self.assertEqual(wanted.needs["stardust_thruster"].name, "Stardust Thruster")
+        items = [cargo("shield", "granite_wall+2", "Granite Wall +2", "epic"),
+                 cargo("shield", "granite_wall", "Granite Wall", "epic"),
+                 cargo("engine", "stardust_thruster+3~90", "Stardust Thruster +3", "epic"),
+                 cargo("shield", "aegis_bank_mk1", "Aegis Bank Mk I", "rare")]
+        shown = build_ship_inventory_rows(items, dim=DIM, cargo_used=0, cargo_capacity=900)[0]
+        kept = m.apply_to_ship_rows(shown, FilterSpec().with_loadout("u"), wanted)
+        self.assertEqual(sorted(names(kept)),
+                         sorted(["Granite Wall +2", "Granite Wall", "Stardust Thruster +3"]))
+        progress = {need.item_type: (h, f) for need, h, f in m.loadout_progress(m.ship_row_items(shown), wanted)}
+        self.assertEqual(progress["granite_wall"], (2, 0))
+        self.assertEqual(progress["stardust_thruster"], (1, 0))
+        # The id read from a row is the base id, from the item_type or from the item key.
+        self.assertEqual(m.item_type_of({"item_key": "item:weapon:karmic_beam+6"}), "karmic_beam")
+        self.assertEqual(m.item_type_of({"item_type": "temp_drone_ovate+7~90"}), "temp_drone_ovate")
+
     def test_progress_over_storage_uses_the_row_quantities(self):
         wanted = m.wanted_from_layout(LAYOUT)
         progress = {need.item_type: (h, f) for need, h, f in m.loadout_progress(m.storage_row_items(STORAGE), wanted)}

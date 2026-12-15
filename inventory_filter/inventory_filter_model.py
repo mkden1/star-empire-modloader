@@ -20,6 +20,7 @@ is the dict ``_build_ps_storage_rows`` makes. Rows are returned as they came (sa
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 
 from inventory_search_model import is_searchable_inventory_row
@@ -137,8 +138,24 @@ def item_rarity(item) -> "str | None":
     return None
 
 
+def base_item_type(value) -> str:
+    """An item id without its upgrade: "granite_wall+6" and "stardust_thruster+7~50" are "granite_wall" and
+    "stardust_thruster". The "+N" is the upgrade level and "~N" a second figure the server appends, so a loadout
+    matches the item whatever level it has reached."""
+    return str(value or "").split("+", 1)[0].split("~", 1)[0]
+
+
+_UPGRADE_NAME_TAIL = re.compile(r"\s*\+\d+(?:~\d+)?\s*$")
+
+
+def base_item_name(name) -> str:
+    """A display name without its upgrade tail: "Granite Wall +6" is "Granite Wall"."""
+    text = str(name or "")
+    return _UPGRADE_NAME_TAIL.sub("", text) or text
+
+
 def item_type_of(item) -> "str | None":
-    """The item's own id ("blaze_cannon"): what a saved layout names its parts by."""
+    """The item's own id ("blaze_cannon"), upgrade level left off: what a saved layout names its parts by."""
     if not isinstance(item, dict):
         return None
     value = item.get("item_type") or item.get("plugin_id")
@@ -146,7 +163,8 @@ def item_type_of(item) -> "str | None":
         key = str(item.get("item_key") or "")
         if key.startswith("item:") and key.count(":") >= 2:
             value = key.split(":", 2)[2]
-    return str(value) if value else None
+    value = base_item_type(value)
+    return value or None
 
 
 def _item_name(item, row_text: str = "") -> str:
@@ -439,9 +457,10 @@ def wanted_from_layout(layout) -> "Wanted | None":
     needs: dict = {}
 
     def add(item_type, name, group, count=1):
-        item_type = str(item_type or "")
+        item_type = base_item_type(item_type)
         if not item_type:
             return
+        name = base_item_name(name)
         try:
             count = max(1, int(count))
         except (TypeError, ValueError):
