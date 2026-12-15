@@ -1,5 +1,5 @@
 {
-  "description": "ARC RANGE: a switch on the Turret Layout that shows every turret's firing arc to scale, at its real reach (turret_arcs.py).",
+  "description": "ARC RANGE: every turret's firing arc to scale at its real reach, in colours you pick, with a damage tooltip at the cursor, on the Turret Layout and in flight with ARC OVERLAY (turret_arcs.py).",
   "category": "features",
   "recommended": true
 }

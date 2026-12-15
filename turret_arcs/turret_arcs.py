@@ -5,19 +5,24 @@ a two-part switch, LAYOUT | ARC RANGE, in the corner of the layout's ship canvas
 it with a top-down view drawn TO SCALE: every loaded turret's arc at the reach the server reports for it (controllers and plugins
 included), over rings of round distances, so you can see where the arcs overlap and where the ship has no cover at all.
 
-  * the mouse wheel zooms (FIT puts it back); the cursor reads out the bearing and distance under it and which turrets reach it
-    and how much damage they add up to;
+  * the mouse wheel zooms (FIT puts it back); a tooltip at the cursor gives the damage per second of every turret that reaches
+    the point under it, turret by turret, with its bearing and distance;
   * the list on the right names every turret with its reach; hover one to light its arc, click one to hide or show it
-    (SHOW ALL brings them back);
+    (SHOW ALL brings them back), click its colour square to pick a colour for it (kept per ship, in turret_arcs.json);
   * mounts with no weapon have nothing to draw and are only counted.
+
+In flight, the Turret Control panel's ARC OVERLAY switch ([P]) does more too: besides the game's short arc lines it draws every
+loaded turret's arc out to its real range in that turret's colour, with the distance written on it (one label for the turrets
+that share a reach), and the cursor gets the same damage tooltip (not over a panel; FLIGHT TIP in the arc view switches it off).
 
 Everything is display: nothing is read or sent beyond the turret state the client already has, and LAYOUT is the game's own screen
 untouched (drag and drop, controllers and Remove All work there as before). The hooks are total: an error switches the view off for
 the session and the game's layout carries on. Off with STAR_EMPIRE_NO_TURRET_ARCS=1.
 
 How it hooks in: ``install`` runs a function after the game's ``_draw_turret_layout`` (by name, no anchor in the game's text), which
-paints over the layout's canvas and sidebar when ARC RANGE is up and draws the switch; the clicks on the switch and the view's own
-controls are taken from the frame's events before the game sees them (``filter_events``, one line in Client.py).
+paints over the layout's canvas and sidebar when ARC RANGE is up and draws the switch, and one after the game's
+``_draw_turret_aim_overlay`` that draws the flight arcs; the clicks on the switch and the view's own controls are taken from the
+frame's events before the game sees them (``filter_events``, one line in Client.py).
 """
 
 from __future__ import annotations
@@ -26,10 +31,12 @@ import logging
 import math
 import os
 import sys
+import tempfile
 
 import pygame
 
 import turret_arcs_model as model
+import turret_arcs_settings as cfg
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +44,7 @@ ENV_OFF = "STAR_EMPIRE_NO_TURRET_ARCS"
 VIEW_LAYOUT, VIEW_ARCS = "layout", "arcs"
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 0.3, 40.0, 1.2
 
-# One colour per mount number, so a mount keeps its colour while the fit changes. Far apart in hue.
-MOUNT_COLOURS = ((95, 170, 255), (255, 170, 60), (100, 230, 180), (255, 100, 120), (190, 130, 255), (240, 220, 90),
-                 (80, 220, 230), (255, 140, 200), (150, 230, 90), (255, 120, 60), (130, 160, 255), (210, 210, 210),
-                 (90, 200, 140), (255, 190, 150), (170, 110, 255), (120, 230, 255))
+PICKER_COLUMNS = 6
 
 _failed = False
 
@@ -59,10 +63,24 @@ def enabled() -> bool:
 def reset_for_tests() -> None:
     global _failed
     _failed = False
+    cfg.configure_for_tests(os.path.join(tempfile.gettempdir(), f"turret_arcs_test_{os.getpid()}.json"))
 
 
-def colour_of(index: int) -> tuple:
-    return MOUNT_COLOURS[int(index) % len(MOUNT_COLOURS)]
+def _ship_type(win) -> str:
+    try:
+        return str((win._find_my_entity() or {}).get("ship_type") or "")
+    except Exception:
+        return ""
+
+
+def colour_of(win, index: int) -> tuple:
+    """The colour of a turret: the one picked for it on this ship, else the palette's (one hue per mount number)."""
+    return cfg.colour_of(cfg.settings, _ship_type(win), index)
+
+
+def set_colour(win, index: int, rgb) -> None:
+    """Keep a turret's colour for this ship (``None``: back to the palette's) and save it."""
+    cfg.update(cfg.with_colour(cfg.settings, _ship_type(win), index, rgb))
 
 
 # ── state ────────────────────────────────────────────────────────────────────
@@ -71,7 +89,9 @@ def _state(win) -> dict:
     state = win.__dict__.get("_ta")
     if state is None:
         state = {"view": VIEW_LAYOUT, "zoom": 1.0, "hidden": set(), "scroll": 0, "armed": None,
-                 "rects": {}, "rows": [], "canvas": None, "list": None, "text": {}, "ship": (None, None)}
+                 "rects": {}, "rows": [], "canvas": None, "list": None, "text": {}, "ship": (None, None),
+                 "swatches": [], "picker": None, "picker_rect": None, "picker_cells": [],
+                 "tip_rect": None, "tip_rows": []}
         win.__dict__["_ta"] = state
     return state
 
@@ -188,17 +208,27 @@ def draw(win, ctx, mouse) -> None:
     state = _state(win)
     state["last_rows"] = state["rows"]               # last frame's list rows: where the cursor was over them
     state["rects"], state["rows"], state["canvas"], state["list"] = {}, [], None, None
+    state["swatches"], state["picker_rect"], state["picker_cells"], state["tip_rect"] = [], None, [], None
     panel = getattr(win, "_turret_layout_panel_rect", None)
     header = getattr(win, "_turret_layout_header_rect", None)
     hardpoints = list(getattr(win, "_turret_state", {}).get("hardpoints", []) or [])
     if not getattr(win, "_turret_layout_open", False) or panel is None or header is None or not hardpoints:
+        state["picker"] = None
         return
+    if state["view"] != VIEW_ARCS:
+        state["picker"] = None
     screen = ctx.screen
     canvas, sidebar = layout_rects(win, panel, header)
     if state["view"] == VIEW_ARCS:
         _release_game_controls(win)
         _draw_arcs(win, state, screen, canvas, sidebar, hardpoints, mouse)
     _draw_switch(win, state, screen, canvas, mouse)
+    pending, state["pending_tip"] = state.get("pending_tip"), None
+    if pending is not None and state["view"] == VIEW_ARCS:
+        picker = state["picker_rect"]
+        if (not (picker is not None and picker.collidepoint(mouse))
+                and not any(rect.collidepoint(mouse) for rect in state["rects"].values())):
+            _arc_tooltip(win, state, screen, canvas, mouse, pending[0], pending[1])
 
 
 def _button(win, state, screen, rect, label, active, hot, colours):
@@ -281,11 +311,11 @@ def _draw_wedge(layer, mount, origin_offset, centre, scale, colour, fill_alpha, 
         pygame.draw.lines(layer, (*colour, edge_alpha), False, points[1:], edge_w)
 
 
-def _arcs_layer(state: dict, canvas: pygame.Rect, centre, scale: float, visible: list, lifted):
+def _arcs_layer(state: dict, canvas: pygame.Rect, centre, scale: float, visible: list, lifted, colours: dict):
     """The arcs of every shown turret on one transparent layer the size of the canvas, each one blended over the others (a
     drawing call writes alpha instead of blending it, so every arc is drawn on its own scratch layer first). Kept until the
     scale, the shown turrets, the lit one or the turrets themselves change: the cursor moving over the canvas costs a blit."""
-    key = (canvas.size, round(scale, 9), tuple(visible), lifted)
+    key = (canvas.size, round(scale, 9), tuple(visible), lifted, tuple(colours[mount.index] for mount in visible))
     if state.get("layer_key") == key:
         return state["layer"]
     layer = pygame.Surface(canvas.size, pygame.SRCALPHA)
@@ -300,7 +330,7 @@ def _arcs_layer(state: dict, canvas: pygame.Rect, centre, scale: float, visible:
         if mount.full_circle:
             fill = max(6, fill // 2)               # a ring around the ship tints everything inside it: keep it faint
         scratch.fill((0, 0, 0, 0))
-        _draw_wedge(scratch, mount, canvas.topleft, centre, scale, colour_of(mount.index), fill, edge, width)
+        _draw_wedge(scratch, mount, canvas.topleft, centre, scale, colours[mount.index], fill, edge, width)
         layer.blit(scratch, (0, 0))
     state["layer_key"], state["layer"] = key, layer
     return layer
@@ -312,6 +342,7 @@ def _draw_arcs(win, state, screen, canvas, sidebar, hardpoints, mouse) -> None:
     by_index = {mount.index: mount for mount in mounts}
     hidden = state["hidden"]
     visible = [mount for mount in mounts if mount.index not in hidden]
+    colours = {mount.index: colour_of(win, mount.index) for mount in mounts}
 
     pygame.draw.rect(screen, c["plate"], pygame.Rect(canvas.x, canvas.y, sidebar.right - canvas.x, canvas.h))
 
@@ -340,7 +371,7 @@ def _draw_arcs(win, state, screen, canvas, sidebar, hardpoints, mouse) -> None:
             screen.blit(label, (centre[0] + s(4), centre[1] - radius - label.get_height() - 1))
         ring += 1
 
-    screen.blit(_arcs_layer(state, canvas, centre, scale, visible, lifted), canvas.topleft)
+    screen.blit(_arcs_layer(state, canvas, centre, scale, visible, lifted, colours), canvas.topleft)
 
     # The ship, nose up, at the scale of the arcs (never smaller than a mark you can find).
     diameter = max(s(22), int(_ship_radius(win) * 2 * scale))
@@ -353,13 +384,13 @@ def _draw_arcs(win, state, screen, canvas, sidebar, hardpoints, mouse) -> None:
                                                  (centre[0] + r // 2, centre[1] + r)], 1)
     for mount in visible:
         mx, my = model.to_screen(mount.x, mount.y, centre, scale)
-        pygame.draw.circle(screen, colour_of(mount.index), (round(mx), round(my)), 2)
+        pygame.draw.circle(screen, colours[mount.index], (round(mx), round(my)), 2)
     placed: list = []
     for mount in visible:
         lx, ly = model.label_point(mount, centre, scale, inset=s(9))
         if not canvas.collidepoint(lx, ly):
             continue
-        label = _text(win, state, str(mount.index), 11, colour_of(mount.index))
+        label = _text(win, state, str(mount.index), 11, colours[mount.index])
         box = label.get_rect(center=(round(lx), round(ly)))
         for _try in range(6):                       # two numbers on one spot (a mirrored pair): slide this one aside
             if not any(box.inflate(2, 2).colliderect(other) for other in placed):
@@ -371,19 +402,12 @@ def _draw_arcs(win, state, screen, canvas, sidebar, hardpoints, mouse) -> None:
             screen.blit(shade, (box.x + dx, box.y + dy))
         screen.blit(label, box.topleft)
 
-    over = canvas.collidepoint(mouse)
-    readout = None
-    if over:
+    tip = None
+    if canvas.collidepoint(mouse):
         forward, right = model.to_world(mouse[0], mouse[1], centre, scale)
         bearing, distance = model.bearing_and_distance(forward, right)
-        hits = model.covering(visible, forward, right)
+        tip = (bearing, distance, model.covering(visible, forward, right))
         pygame.draw.circle(screen, c["value"], mouse, s(3), 1)
-        names = "  ".join(f"#{mount.index}" for mount in hits)
-        if hits:
-            total = sum(mount.dps for mount in hits)
-            readout = (f"{bearing:.0f} deg  {model.units(distance)} out", f"{len(hits)} in range: {names}   {model.dps_text(total)} dps")
-        else:
-            readout = (f"{bearing:.0f} deg  {model.units(distance)} out", "no turret reaches here")
     screen.set_clip(previous)
 
     screen.blit(_text(win, state, "TURRET ARC RANGE  (TO SCALE)", 11, c["caption"]), (canvas.x + s(8), canvas.y + s(7)))
@@ -394,18 +418,129 @@ def _draw_arcs(win, state, screen, canvas, sidebar, hardpoints, mouse) -> None:
     if not mounts:
         empty = _text(win, state, "No turret has a weapon fitted.", 13, c["caption"])
         screen.blit(empty, (canvas.centerx - empty.get_width() // 2, canvas.centery + s(40)))
-    if readout:
-        top = _text(win, state, readout[0], 12, c["value"])
-        second = _fit_text(win, state, readout[1], 12, canvas.w - s(16))
-        bottom = _text(win, state, second, 12, c["ok"] if "in range" in readout[1] else c["energy"])
-        y = canvas.bottom - top.get_height() - bottom.get_height() - s(10)
-        screen.blit(top, (canvas.x + s(8), y))
-        screen.blit(bottom, (canvas.x + s(8), y + top.get_height() + 1))
 
-    _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden, lifted, mouse)
+    _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden, lifted, mouse, colours)
+    _draw_flight_tip_button(win, state, screen, canvas, mouse)
+    _draw_picker(win, state, screen, canvas, sidebar, mouse, colours)
+    state["pending_tip"] = (tip, colours) if tip is not None else None       # drawn last, over the switch buttons too
 
 
-def _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden, lifted, mouse) -> None:
+def _arc_tooltip(win, state, screen, canvas, mouse, tip, colours) -> None:
+    """What the cursor is over in the arc view: the damage of the turrets that reach it, turret by turret."""
+    c = _colours
+    bearing, distance, hits = tip
+    sub = f"{bearing:.0f} deg   {model.units(distance)} out"
+    if hits:
+        rows, more = model.tip_rows(hits)
+        head = f"{model.dps_text(sum(mount.dps for mount in hits))} dps  -  {len(hits)} turret{'s' if len(hits) != 1 else ''}"
+        head_colour = c["ok"]
+    else:
+        rows, more, head, head_colour = [], 0, "no turret reaches here", c["energy"]
+    state["tip_rect"] = _draw_tooltip(win, state, screen, mouse, canvas, head, head_colour, sub, rows, more, colours)
+
+
+def _draw_tooltip(win, state, screen, mouse, bounds, head, head_colour, sub, rows, more, colours) -> pygame.Rect:
+    """A box beside the cursor, kept inside *bounds*: the damage ``head`` (and ``sub`` under it), then a line for each turret in
+    *rows* (index, name, dps) behind its colour square. Opaque, so it costs one fill. Returns where it was drawn."""
+    s, c = win._s, _colours
+    pad, gap, swatch, line_h = s(7), s(8), s(8), s(15)
+    head_s = _text(win, state, head, 13, head_colour)
+    sub_s = _text(win, state, sub, 11, c["caption"], bold=False) if sub else None
+    lines = []
+    for index, name, dps in rows:
+        lines.append((index, _text(win, state, f"#{index}", 11, c["value"]),
+                      _text(win, state, _fit_text(win, state, name, 11, s(150)), 11, c["text"], bold=False),
+                      _text(win, state, model.dps_text(dps), 11, c["value"])))
+    more_s = _text(win, state, f"+{more} more", 11, c["caption"], bold=False) if more else None
+    tag_w = max((line[1].get_width() for line in lines), default=0)
+    name_w = max((line[2].get_width() for line in lines), default=0)
+    value_w = max((line[3].get_width() for line in lines), default=0)
+    table_w = swatch + gap // 2 + tag_w + gap // 2 + name_w + gap + value_w if lines else 0
+    inner_w = max(head_s.get_width(), sub_s.get_width() if sub_s else 0, table_w, more_s.get_width() if more_s else 0)
+    inner_h = head_s.get_height() + (sub_s.get_height() if sub_s else 0) + s(4) * bool(lines) + line_h * len(lines) \
+        + (more_s.get_height() if more_s else 0)
+    box = pygame.Rect(0, 0, inner_w + pad * 2, inner_h + pad * 2)
+    box.topleft = (mouse[0] + s(16), mouse[1] + s(18))
+    if box.right > bounds.right - 4:
+        box.right = mouse[0] - s(12)
+    if box.bottom > bounds.bottom - 4:
+        box.bottom = mouse[1] - s(10)
+    box.clamp_ip(bounds.inflate(-8, -8))
+    pygame.draw.rect(screen, (8, 12, 20), box)
+    pygame.draw.rect(screen, c["steel"], box, 1)
+    x, y = box.x + pad, box.y + pad
+    screen.blit(head_s, (x, y))
+    y += head_s.get_height()
+    if sub_s is not None:
+        screen.blit(sub_s, (x, y))
+        y += sub_s.get_height()
+    if lines:
+        y += s(4)
+    for index, tag, name, value in lines:
+        pygame.draw.rect(screen, colours.get(index, c["value"]), (x, y + (line_h - swatch) // 2, swatch, swatch))
+        screen.blit(tag, (x + swatch + gap // 2, y + (line_h - tag.get_height()) // 2))
+        screen.blit(name, (x + swatch + gap // 2 + tag_w + gap // 2, y + (line_h - name.get_height()) // 2))
+        screen.blit(value, (box.right - pad - value.get_width(), y + (line_h - value.get_height()) // 2))
+        y += line_h
+    if more_s is not None:
+        screen.blit(more_s, (x, y))
+    return box
+
+
+def _draw_flight_tip_button(win, state, screen, canvas, mouse) -> None:
+    """FLIGHT TIP: ON / OFF in the canvas's bottom right corner: whether the cursor gets the damage tooltip in flight."""
+    s, c = win._s, _colours
+    on = bool(cfg.settings.get("flight_tooltip", True))
+    label = f"FLIGHT TIP: {'ON' if on else 'OFF'}"
+    width = _text(win, state, "FLIGHT TIP: OFF", 11, c["value"]).get_width() + s(18)
+    rect = pygame.Rect(canvas.right - s(8) - width, canvas.bottom - s(8) - s(24), width, s(24))
+    state["rects"]["tip"] = rect
+    _button(win, state, screen, rect, label, on, rect.collidepoint(mouse), c)
+
+
+def _draw_picker(win, state, screen, canvas, sidebar, mouse, colours) -> None:
+    """The colour picker of the turret whose colour square was clicked: a grid of colours and DEFAULT, beside the list."""
+    index = state["picker"]
+    if index is None:
+        return
+    row = next((rect for number, rect in state["rows"] if number == index), None)
+    if row is None:                                   # scrolled away or hidden by a changed fit
+        state["picker"] = None
+        return
+    s, c = win._s, _colours
+    cell, gap, pad = s(20), s(4), s(8)
+    palette = cfg.PICKER_COLOURS
+    rows_n = (len(palette) + PICKER_COLUMNS - 1) // PICKER_COLUMNS
+    title = _text(win, state, f"COLOUR  #{index}", 11, c["caption"])
+    default_h = s(22)
+    width = pad * 2 + PICKER_COLUMNS * cell + (PICKER_COLUMNS - 1) * gap
+    height = pad + title.get_height() + s(6) + rows_n * cell + (rows_n - 1) * gap + s(8) + default_h + pad
+    box = pygame.Rect(sidebar.x - width - s(6), row.y - s(4), width, height)
+    box.left = max(canvas.x + s(4), box.left)
+    box.top = max(canvas.y + s(4), min(box.top, canvas.bottom - height - s(4)))
+    state["picker_rect"] = box
+    pygame.draw.rect(screen, (8, 12, 20), box)
+    pygame.draw.rect(screen, c["steel"], box, 1)
+    screen.blit(title, (box.x + pad, box.y + pad))
+    top = box.y + pad + title.get_height() + s(6)
+    current = tuple(colours.get(index, ()))
+    cells = []
+    for position, colour in enumerate(palette):
+        rect = pygame.Rect(box.x + pad + (position % PICKER_COLUMNS) * (cell + gap),
+                           top + (position // PICKER_COLUMNS) * (cell + gap), cell, cell)
+        pygame.draw.rect(screen, colour, rect)
+        if tuple(colour) == current:
+            pygame.draw.rect(screen, (255, 255, 255), rect, 2)
+        elif rect.collidepoint(mouse):
+            pygame.draw.rect(screen, c["value"], rect, 1)
+        cells.append((rect, tuple(colour)))
+    default = pygame.Rect(box.x + pad, top + rows_n * (cell + gap) - gap + s(8), box.w - pad * 2, default_h)
+    _button(win, state, screen, default, "DEFAULT", False, default.collidepoint(mouse), c)
+    cells.append((default, None))
+    state["picker_cells"] = cells
+
+
+def _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden, lifted, mouse, colours) -> None:
     s, c = win._s, _colours
     pygame.draw.rect(screen, c["header"], sidebar)
     pygame.draw.rect(screen, c["steel"], sidebar, 1)
@@ -435,12 +570,17 @@ def _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden,
         if hot:
             pygame.draw.rect(screen, c["hover"], row)
         state["rows"].append((mount.index, row.clip(list_rect)))
-        colour = colour_of(mount.index)
+        colour = colours[mount.index]
         box = pygame.Rect(row.x + s(8), row.y + (row_h - s(12)) // 2, s(12), s(12))
+        swatch = box.inflate(s(6), s(6)).clip(list_rect)
+        if swatch.h > 0:
+            state["swatches"].append((mount.index, swatch))
         if shown:
             pygame.draw.rect(screen, colour, box)
         else:
             pygame.draw.rect(screen, colour, box, 1)
+        if in_list and swatch.collidepoint(mouse):
+            pygame.draw.rect(screen, c["value"], box.inflate(4, 4), 1)
         tone = c["value"] if shown else c["caption"]
         tag = "PD " if mount.point_defense else ""
         head = _text(win, state, f"#{mount.index} {tag}", 12, tone)
@@ -468,7 +608,7 @@ def _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden,
         lines = [(f"{len(mounts)} turrets drawn" + (f", {skipped} mounts empty" if skipped else ""), c["value"], True),
                  (f"farthest edge {model.units(far)}", c["text"], False),
                  ("hover a turret to light its arc,", c["caption"], False),
-                 ("click it to hide or show it", c["caption"], False)]
+                 ("click it to hide it, its square to colour it", c["caption"], False)]
     line_y = box.y + s(2)
     for text, colour, bold in lines:
         fitted = _fit_text(win, state, text, 12, box.w, bold)
@@ -477,15 +617,208 @@ def _draw_legend(win, state, screen, sidebar, mounts, by_index, skipped, hidden,
         line_y += surface.get_height() + 1
 
 
+# ── the flight view ──────────────────────────────────────────────────────────
+
+WORLD_COLOUR_OFF = (80, 80, 80)                    # a turret that is switched off
+
+
+def world_colour(win, index: int, powered: bool = True) -> tuple:
+    """The colour of a turret's arc in flight: its own colour, a little dimmer than in the arc view (the game's own lines stay
+    the brightest thing on the screen), grey when the turrets are switched off."""
+    if not powered:
+        return WORLD_COLOUR_OFF
+    red, green, blue = colour_of(win, index)
+    return red * 4 // 5, green * 4 // 5, blue * 4 // 5
+
+
+def _world_label(win, text: str, colour: tuple):
+    cache = win.__dict__.setdefault("_ta_world_labels", {})
+    key = (text, colour)
+    surface = cache.get(key)
+    if surface is None:
+        surface = win._F(11, True).render(text, True, colour)
+        try:
+            from gl_ui_renderer import mark_static_surface
+            mark_static_surface(surface)
+        except Exception:
+            pass
+        if len(cache) >= 64:
+            cache.clear()
+        cache[key] = surface
+    return surface
+
+
+def after_draw_aim_overlay(self, *args, **kwargs) -> None:
+    """Runs after the game's ``_draw_turret_aim_overlay`` (the arc lines ARC OVERLAY [P] switches on): the arcs to full range."""
+    if not enabled():
+        return
+    try:
+        draw_world(self, args[0] if args else None)
+    except Exception:
+        _switch_off("after_draw_aim_overlay()")
+
+
+def draw_world(win, ctx) -> "list | None":
+    """Every loaded turret's arc out to its real range, in the flight view. When the game draws its own overlay and not
+    while docked: the same two conditions; the same hull-offset-turned-with-the-ship place for each mount. Returns the
+    rectangles of the labels it wrote (None when it drew nothing)."""
+    if ctx is None or not getattr(win, "_show_turret_overlay", False) or getattr(win, "_station_overlay", None) is not None:
+        return
+    _state(win)["tip_rect"] = None
+    if win._find_my_entity() is None:
+        return
+    turret_state = getattr(win, "_turret_state", None) or {}
+    mounts, _skipped = model.mounts_from(turret_state.get("hardpoints", []))
+    if not mounts:
+        return
+    screen, w2s = ctx.screen, ctx.w2s
+    width, height = screen.get_size()
+    ship_x, ship_y, ship_angle = win._local_x, win._local_y, win._local_angle
+    here = w2s(ship_x, ship_y)
+    there = w2s(ship_x + 1000.0, ship_y)
+    pixels_per_unit = math.hypot(there[0] - here[0], there[1] - here[1]) / 1000.0
+    if pixels_per_unit <= 0.0:
+        return
+    powered = bool(turret_state.get("turrets_enabled", True))
+    sharing: dict = {}
+    for mount in mounts:
+        sharing[round(mount.reach)] = sharing.get(round(mount.reach), 0) + 1
+    labelled: set = set()
+    placed: list = []
+    for mount in mounts:
+        origin = w2s(*model.hardpoint_world(ship_x, ship_y, ship_angle, mount.x, mount.y))
+        radius = mount.reach * pixels_per_unit
+        if radius < 4.0:
+            continue
+        colour = world_colour(win, mount.index, powered)
+        start = ship_angle + mount.facing + (0.0 if mount.full_circle else mount.lo)
+        end = start + (360.0 if mount.full_circle else mount.span)
+        if mount.full_circle:
+            if not model.circle_on_screen(origin, radius, width, height):
+                continue
+            pygame.draw.lines(screen, colour, True, model.sweep_points(origin, radius, start, end)[:-1], 1)
+        else:
+            points = model.sweep_points(origin, radius, start, end)
+            for edge in (points[0], points[-1]):
+                pygame.draw.line(screen, colour, origin, edge, 1)
+            if model.circle_on_screen(origin, radius, width, height):
+                pygame.draw.lines(screen, colour, False, points, 1)
+        key = round(mount.reach)
+        if key in labelled:
+            continue
+        labelled.add(key)
+        text = model.units(mount.reach) + (f" x{sharing[key]}" if sharing[key] > 1 else "")
+        _place_world_label(win, screen, mount, origin, radius, start, end, text,
+                           colour if powered else (130, 130, 130), placed)
+    _world_tooltip(win, screen, mounts, here, pixels_per_unit, ship_angle, powered)
+    return placed
+
+
+def _pointer_blocked(win, mouse) -> bool:
+    """Is the cursor over something of the game's other than the world (a panel, a window, the map)? Then no tooltip."""
+    try:
+        if getattr(win, "_galaxy_map_open", False):
+            return True
+        manager = getattr(win, "_gui_windows", None)
+        return bool(manager is not None and manager.route_pointer(mouse).blocked)
+    except Exception:
+        return False
+
+
+def _world_tooltip(win, screen, mounts, here, pixels_per_unit, ship_angle, powered) -> None:
+    """The damage of the turrets that reach the point under the cursor, in the flight view (nothing where none do)."""
+    state = _state(win)
+    state["tip_rect"], state["tip_rows"] = None, []
+    if not cfg.settings.get("flight_tooltip", True):
+        return
+    mouse = pygame.mouse.get_pos()
+    if _pointer_blocked(win, mouse):
+        return
+    forward, right = model.ship_frame(ship_angle, (mouse[0] - here[0]) / pixels_per_unit,
+                                      (mouse[1] - here[1]) / pixels_per_unit)
+    hits = model.covering(mounts, forward, right)
+    if not hits:
+        return
+    c = _colours
+    rows, more = model.tip_rows(hits)
+    head = f"{model.dps_text(sum(mount.dps for mount in hits))} dps" + ("" if powered else "  (turrets off)")
+    sub = f"{len(hits)} turret{'s' if len(hits) != 1 else ''}"
+    colours = {mount.index: colour_of(win, mount.index) for mount in hits}
+    state["tip_rect"] = _draw_tooltip(win, state, screen, mouse, screen.get_rect(), head,
+                                      c["ok"] if powered else c["caption"], sub, rows, more, colours)
+    state["tip_rows"] = [row[0] for row in rows]
+
+
+def _place_world_label(win, screen, mount, origin, radius, start, end, text, colour, placed) -> None:
+    """Write the reach on the arc where it shows: the middle of the far edge, else the nearest bit of it that is on screen and
+    clear of the labels already written; failing that (the arc is off screen, the usual case when zoomed in) at the screen's
+    edge along the arc's centre line, marked with '>' to say it goes on."""
+    width, height = screen.get_size()
+    margin = 6
+    middle = start if mount.full_circle else (start + end) / 2.0
+    headings = [middle + offset for offset in _LABEL_SWEEP if mount.full_circle or start <= middle + offset <= end]
+
+    def put(label, x, y) -> bool:
+        box = pygame.Rect(int(x - label.get_width() / 2), int(y - label.get_height() - 3), label.get_width(), label.get_height())
+        if (box.left < margin or box.top < margin or box.right > width - margin or box.bottom > height - margin
+                or box.inflate(10, 6).collidelist(placed) != -1):
+            return False
+        pygame.draw.rect(screen, (8, 12, 18), box.inflate(6, 2))
+        screen.blit(label, box.topleft)
+        placed.append(box)
+        return True
+
+    label = _world_label(win, text, colour)
+    for heading in headings:
+        dx, dy = model.heading(heading)
+        if put(label, origin[0] + dx * radius, origin[1] + dy * radius):
+            return
+    if not (margin <= origin[0] <= width - margin and margin <= origin[1] <= height - margin):
+        return
+    onward = _world_label(win, text + " >", colour)
+    for heading in headings:
+        dx, dy = model.heading(heading)
+        reach = _ray_inside(origin, dx, dy, margin + onward.get_width() // 2, margin + onward.get_height() + 3,
+                            width - margin - onward.get_width() // 2, height - margin, radius)
+        if reach > 30.0 and put(onward, origin[0] + dx * reach, origin[1] + dy * reach):
+            return
+
+
+def _ray_inside(origin, dx, dy, left, top, right, bottom, limit) -> float:
+    """How far (at most *limit*) a ray from *origin* along the unit vector (dx, dy) stays inside the rectangle."""
+    far = limit
+    for start, step, low, high in ((origin[0], dx, left, right), (origin[1], dy, top, bottom)):
+        if step > 1e-9:
+            far = min(far, (high - start) / step)
+        elif step < -1e-9:
+            far = min(far, (low - start) / step)
+    return max(0.0, far)
+
+
+# where on an arc to try a label, in degrees from its middle: the middle first, then alternately to either side
+_LABEL_SWEEP = (0.0,) + tuple(sign * step for step in range(10, 181, 10) for sign in (1.0, -1.0))
+
+
 # ── the clicks ───────────────────────────────────────────────────────────────
 
 def _target_at(state: dict, pos) -> "tuple | None":
-    """What a press at *pos* lands on: ``("switch", "layout" | "arcs" | "fit" | "all")`` or ``("row", mount index)``."""
-    for name in ("layout", "arcs", "fit", "all"):
+    """What a press at *pos* lands on: ``("switch", "layout" | "arcs" | "fit" | "all" | "tip")``, ``("swatch", mount index)`` (the
+    colour square), ``("row", mount index)``, ``("pick", colour | None)`` (a colour of the open picker; None = DEFAULT) or
+    ``("picker", None)`` (the picker's own background: it takes the press and does nothing)."""
+    picker = state["picker_rect"]
+    if state["picker"] is not None and picker is not None and picker.collidepoint(pos):
+        for rect, colour in state["picker_cells"]:
+            if rect.collidepoint(pos):
+                return ("pick", colour)
+        return ("picker", None)
+    for name in ("layout", "arcs", "fit", "all", "tip"):
         rect = state["rects"].get(name)
         if rect is not None and rect.collidepoint(pos):
             return ("switch", name)
     if state["view"] == VIEW_ARCS:
+        for index, rect in state["swatches"]:
+            if rect.collidepoint(pos):
+                return ("swatch", index)
         for index, rect in state["rows"]:
             if rect.collidepoint(pos):
                 return ("row", index)
@@ -505,8 +838,16 @@ def _activate(win, state: dict, target: tuple) -> None:
             state["zoom"] = 1.0
         elif what == "all":
             state["hidden"].clear()
+        elif what == "tip":
+            cfg.update({**cfg.settings, "flight_tooltip": not cfg.settings.get("flight_tooltip", True)})
     elif kind == "row":
         state["hidden"] ^= {what}
+    elif kind == "swatch":
+        state["picker"] = None if state["picker"] == what else what
+    elif kind == "pick":
+        if state["picker"] is not None:
+            set_colour(win, state["picker"], what)
+        state["picker"] = None
 
 
 def filter_events(win, events):
@@ -521,6 +862,9 @@ def filter_events(win, events):
             kind = event.type
             if kind == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 0) == 1:
                 target = _target_at(state, event.pos)
+                if (state["picker"] is not None and (target is None or target[0] not in ("pick", "picker"))
+                        and target != ("swatch", state["picker"])):
+                    state["picker"] = None                 # a press anywhere else puts the picker away
                 if target is not None:
                     state["armed"] = target
                     continue
@@ -547,18 +891,27 @@ def filter_events(win, events):
 
 # ── installing ───────────────────────────────────────────────────────────────
 
-def install(render_mixin_cls) -> list:
-    """Hook the game's ``_draw_turret_layout`` (a function runs after it). Idempotent; never raises."""
+def install(render_mixin_cls, window_cls=None) -> list:
+    """Hook the game's ``_draw_turret_layout`` (a function runs after it) and, given the window class, its
+    ``_draw_turret_aim_overlay``. That one goes on the window class and not on the mixin because range_rings wraps it there:
+    two wrappers on one class chain in either install order, while one on the mixin would be skipped by a wrapper on the
+    window class that captured the mixin's method before it. Idempotent; never raises."""
     global _colours
-    if render_mixin_cls.__dict__.get("_turret_arcs_installed"):
-        return []
     import modloader
-    _colours = _palette(sys.modules.get(render_mixin_cls.__module__))
-    problems = modloader.install_methods(render_mixin_cls, None, None, (),
-                                         after={"_draw_turret_layout": after_draw_turret_layout})
-    render_mixin_cls._turret_arcs_installed = True
+    problems: list = []
+    if not render_mixin_cls.__dict__.get("_turret_arcs_installed"):
+        cfg.load()
+        _colours = _palette(sys.modules.get(render_mixin_cls.__module__))
+        problems += modloader.install_methods(render_mixin_cls, None, None, (),
+                                              after={"_draw_turret_layout": after_draw_turret_layout})
+        render_mixin_cls._turret_arcs_installed = True
+    if window_cls is not None and not window_cls.__dict__.get("_turret_arcs_world_installed"):
+        problems += modloader.install_methods(window_cls, None, None, (),
+                                              after={"_draw_turret_aim_overlay": after_draw_aim_overlay})
+        window_cls._turret_arcs_world_installed = True
     return problems
 
 
 # what test_mods_apply checks after every game update: (game module, game class, game method, the function that runs around it)
-HOOKS = (("render_mixin", "RenderMixin", "_draw_turret_layout", "after_draw_turret_layout"),)
+HOOKS = (("render_mixin", "RenderMixin", "_draw_turret_layout", "after_draw_turret_layout"),
+         ("Client", "SolarSystemWindow", "_draw_turret_aim_overlay", "after_draw_aim_overlay"))

@@ -197,5 +197,58 @@ class ReachTests(unittest.TestCase):
         self.assertAlmostEqual(m.bearing_and_distance(-100.0, -100.0)[0], 225.0)
 
 
+class TooltipHelperTests(unittest.TestCase):
+    def test_the_ships_frame_undoes_the_mounts_turn(self):
+        for angle in (0.0, 33.0, 90.0, 181.0, 270.0, 359.0):
+            for forward, right in ((50.0, 10.0), (-400.0, 150.0), (0.0, 0.0), (9000.0, -3000.0)):
+                x, y = m.hardpoint_world(1000.0, 2000.0, angle, forward, right)
+                back = m.ship_frame(angle, x - 1000.0, y - 2000.0)
+                self.assertAlmostEqual(back[0], forward, places=6)
+                self.assertAlmostEqual(back[1], right, places=6)
+
+    def test_the_rows_are_biggest_damage_first_and_say_how_many_were_left_out(self):
+        mounts, _ = m.mounts_from(CAIRNLORD)
+        rows, more = m.tip_rows(mounts, limit=4)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(more, len(mounts) - 4)
+        self.assertEqual([row[2] for row in rows], sorted((row[2] for row in rows), reverse=True))
+        self.assertEqual(m.tip_rows([], limit=4), ([], 0))
+        every, none_left = m.tip_rows(mounts, limit=99)
+        self.assertEqual((len(every), none_left), (len(mounts), 0))
+
+
+class FlightGeometryTests(unittest.TestCase):
+    def test_a_mount_turns_with_the_ship_the_way_the_games_overlay_has_it(self):
+        # Ship at (100, 200) heading 0: forward is up the screen, i.e. toward smaller y; right is larger x.
+        self.assertEqual(m.hardpoint_world(100.0, 200.0, 0.0, 50.0, 10.0), (110.0, 150.0))
+        x, y = m.hardpoint_world(100.0, 200.0, 90.0, 50.0, 10.0)      # heading 90: forward is now larger x, right is larger y
+        self.assertAlmostEqual(x, 150.0)
+        self.assertAlmostEqual(y, 210.0)
+        self.assertEqual(m.hardpoint_world(100.0, 200.0, 33.0, 0.0, 0.0), (100.0, 200.0))
+
+    def test_segments_get_shorter_as_the_arc_gets_bigger_within_bounds(self):
+        self.assertEqual(m.arc_step_degrees(0), 6.0)
+        self.assertEqual(m.arc_step_degrees(20), 6.0)
+        self.assertLess(m.arc_step_degrees(2000), m.arc_step_degrees(200))
+        self.assertEqual(m.arc_step_degrees(10_000_000), 0.5)
+
+    def test_a_sweep_runs_from_one_heading_to_the_other_at_the_radius(self):
+        points = m.sweep_points((100.0, 100.0), 50.0, 0.0, 90.0)
+        self.assertAlmostEqual(points[0][0], 100.0)
+        self.assertAlmostEqual(points[0][1], 50.0)                    # heading 0 is up
+        self.assertAlmostEqual(points[-1][0], 150.0)
+        self.assertAlmostEqual(points[-1][1], 100.0)                  # heading 90 is right
+        for x, y in points:
+            self.assertAlmostEqual(math.hypot(x - 100.0, y - 100.0), 50.0)
+        self.assertLessEqual(len(m.sweep_points((0.0, 0.0), 1e7, 0.0, 360.0)), 760)
+
+    def test_a_circle_is_on_screen_only_if_some_of_it_shows(self):
+        self.assertTrue(m.circle_on_screen((100, 100), 80, 800, 600))
+        self.assertTrue(m.circle_on_screen((100, 100), 20, 800, 600))         # wholly inside the screen: all of it shows
+        self.assertFalse(m.circle_on_screen((400, 300), 5000, 800, 600))      # bigger than the screen on every side
+        self.assertFalse(m.circle_on_screen((-3000, 300), 100, 800, 600))     # far off to the side
+        self.assertTrue(m.circle_on_screen((400, 300), 450, 800, 600))
+
+
 if __name__ == "__main__":
     unittest.main()

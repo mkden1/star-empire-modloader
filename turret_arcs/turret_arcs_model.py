@@ -125,6 +125,58 @@ def label_point(mount: Mount, centre, scale: float, inset: float = 0.0) -> "tupl
     return origin[0] + dx * radius, origin[1] + dy * radius
 
 
+# ── the arcs in the flight view ──────────────────────────────────────────────
+
+def hardpoint_world(ship_x: float, ship_y: float, ship_angle: float, forward: float, right: float) -> "tuple[float, float]":
+    """A mount's place in the world, given the ship's place and heading (degrees): the game's own formula for its aim overlay
+    (the hull offset turned with the ship; the world's y grows downward on screen)."""
+    radians = math.radians(ship_angle)
+    sine, cosine = math.sin(radians), math.cos(radians)
+    return ship_x + forward * sine + right * cosine, ship_y - forward * cosine + right * sine
+
+
+def ship_frame(ship_angle: float, dx: float, dy: float) -> "tuple[float, float]":
+    """``(forward, right)`` of a world offset (dx, dy) from the ship: ``hardpoint_world``'s turn undone, so a point under the
+    cursor in the flight view can be asked which mounts reach it."""
+    radians = math.radians(ship_angle)
+    sine, cosine = math.sin(radians), math.cos(radians)
+    return dx * sine - dy * cosine, dx * cosine + dy * sine
+
+
+def tip_rows(hits, limit: int = 6) -> "tuple[list, int]":
+    """The turrets a tooltip lists, biggest damage first (ties by mount number): ``([(index, name, dps)], how many were left out)``."""
+    ordered = sorted(hits, key=lambda mount: (-mount.dps, mount.index))
+    return [(mount.index, mount.name, mount.dps) for mount in ordered[:limit]], max(0, len(ordered) - limit)
+
+
+def arc_step_degrees(radius_px: float, tolerance_px: float = 0.5) -> float:
+    """How many degrees one segment of an arc of *radius_px* may cover and still stay within *tolerance_px* of the true curve
+    (6 degrees at most, half a degree at least, so a huge arc costs a bounded number of points)."""
+    if radius_px <= 0.0:
+        return 6.0
+    return max(0.5, min(6.0, math.degrees(math.sqrt(8.0 * tolerance_px / radius_px))))
+
+
+def sweep_points(origin, radius_px: float, start_degrees: float, end_degrees: float) -> list:
+    """Screen points along the arc of *radius_px* around *origin* from one heading to the other (0 up, clockwise)."""
+    span = end_degrees - start_degrees
+    steps = max(2, int(math.ceil(abs(span) / arc_step_degrees(radius_px))))
+    out = []
+    for step in range(steps + 1):
+        dx, dy = heading(start_degrees + span * step / steps)
+        out.append((origin[0] + dx * radius_px, origin[1] + dy * radius_px))
+    return out
+
+
+def circle_on_screen(centre, radius: float, width: float, height: float) -> bool:
+    """Does a circle of *radius* around *centre* cross a *width* x *height* screen? (One that never reaches it, or is bigger
+    than the screen on every side, has nothing to draw.)"""
+    cx, cy = centre
+    near = math.hypot(cx - min(max(cx, 0.0), width), cy - min(max(cy, 0.0), height))
+    far = max(math.hypot(cx - px, cy - py) for px in (0.0, width) for py in (0.0, height))
+    return near <= radius <= far
+
+
 # ── scale and rings ──────────────────────────────────────────────────────────
 
 def reach_of(mounts) -> float:

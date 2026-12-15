@@ -14,6 +14,7 @@
  
  
 +# MOD: an ARC RANGE view on the Turret Layout (turret_arcs.py): a function runs after the game's _draw_turret_layout, found by
-+# name, and paints the to-scale arcs over the layout's canvas when the view is on. Off with STAR_EMPIRE_NO_TURRET_ARCS=1.
-+turret_arcs.install(RenderMixin)
++# name, and paints the to-scale arcs over the layout's canvas when the view is on; another runs after the game's
++# _draw_turret_aim_overlay (ARC OVERLAY [P]) and draws every turret's arc to its full range in flight. Off with STAR_EMPIRE_NO_TURRET_ARCS=1.
++turret_arcs.install(RenderMixin, SolarSystemWindow)
 +
