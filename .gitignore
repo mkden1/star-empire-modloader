@@ -56,6 +56,10 @@ ship_layouts_window.json.*.tmp
 range_rings.json
 range_rings.json.*.tmp
 
+# The turret colours picked in the ARC RANGE view and the flight tooltip switch (turret_arcs).
+turret_arcs.json
+turret_arcs.json.*.tmp
+
 # The saved UI layouts: where the HUD's windows sit, one entry per name (ui_layouts_window.py).
 ui_layouts.json
 ui_layouts.json.*.tmp
