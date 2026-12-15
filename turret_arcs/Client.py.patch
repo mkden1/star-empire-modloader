@@ -1,0 +1,19 @@
+# turret_arcs: patches to the game's Client.py (every hunk only adds lines)
+
+@@ import turret_arcs # MOD: the Turret Layout's ARC RANGE view @@ order=20
+ from arena_client import ArenaClientMixin
++import turret_arcs  # MOD: an ARC RANGE view on the Turret Layout: every turret's arc to scale (turret_arcs.py)
+
+@@ _frame_events = turret_arcs.filter_events(self, _frame_events) # MOD @@ order=20
+             _frame_events = pygame.event.get()
++            _frame_events = turret_arcs.filter_events(self, _frame_events)   # MOD: presses on the Turret Layout's LAYOUT | ARC RANGE switch and on the arc view's controls
+
+@@ # MOD: the Turret Layout's ARC RANGE view @@ order=20
+     _show_use_launcher_message()
+     sys.exit(1)
+ 
+ 
++# MOD: an ARC RANGE view on the Turret Layout (turret_arcs.py): a function runs after the game's _draw_turret_layout, found by
++# name, and paints the to-scale arcs over the layout's canvas when the view is on. Off with STAR_EMPIRE_NO_TURRET_ARCS=1.
++turret_arcs.install(RenderMixin)
++
