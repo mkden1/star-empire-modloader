@@ -1,0 +1,5 @@
+{
+  "description": "A separate heal target for the transference beam: H cycles squad mates and coalition members, Shift+click picks a ship; the beam fires at it while the missiles keep the enemy (support_target.py).",
+  "category": "features",
+  "recommended": false
+}

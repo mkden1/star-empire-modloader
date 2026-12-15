@@ -1,0 +1,49 @@
+# support_target: patches to the game's Client.py (every hunk only adds lines)
+
+@@ import support_target # MOD: a heal target for the transference beam @@ order=21
+ from arena_client import ArenaClientMixin
++import support_target  # MOD: a separate heal target for the transference beam (support_target.py)
+
+@@ _frame_events = support_target.filter_events(self, _frame_events) # MOD @@ order=21
+             _frame_events = pygame.event.get()
++            _frame_events = support_target.filter_events(self, _frame_events)   # MOD: Shift+click on a ship sets the heal target
+
+@@ elif event.key == pygame.K_h: # MOD: the heal target's key @@ order=21
+                         self._cycle_target(
+                             -1 if (event.mod & pygame.KMOD_SHIFT) else 1)
++                    elif event.key == pygame.K_h:
++                        # H key (support_target.py): cycle the heal target through squad mates and coalition members, Shift = the
++                        # most hurt one, Ctrl = clear it. A second target for the transference beam; the game's target is untouched.
++                        support_target.on_key(self, event)
+                     elif event.key == pygame.K_z:
+
+@@ _fire_target = support_target.fire_target(self, _fire_target, me_ent) # MOD @@ order=21
+             _fire_slot = int(me_ent.get("active_weapon_slot", 0))
+             _fire_target = (
+                 _autofire_target if _autofire_now else self._resolve_target()
+             )
++            _fire_target = support_target.fire_target(self, _fire_target, me_ent)   # MOD: with a transference beam active, fire at the heal target
+
+@@ if support_target.start_autofire(self): # MOD: Ctrl+Space on the heal target @@ order=21
+                         if event.mod & pygame.KMOD_CTRL:
+                             self._autofire_chord_space_held = True
++                            if support_target.start_autofire(self):   # MOD: with a heal target and the beam active, hold the beam on it
++                                continue
+                             self._start_autofire()
+
+@@ support_target.autofire_inputs(self, _selected_fire_key, _autofire_target) # MOD @@ order=21
+         _selected_fire_key = self._selected_autofire_target_key()
+         _autofire_target = (
+             self._resolve_target() if self._autofire.engaged else None
+         )
++        _selected_fire_key, _autofire_target = support_target.autofire_inputs(self, _selected_fire_key, _autofire_target)   # MOD: a heal-target hold follows the heal target, not the game's
+
+@@ # MOD: a heal target for the transference beam @@ order=21
+     _show_use_launcher_message()
+     sys.exit(1)
+ 
+ 
++# MOD: a separate heal target for the transference beam (support_target.py): a function runs after the game's
++# _draw_turret_aim_overlay (drawn every frame in flight) and marks it in the world. Off with STAR_EMPIRE_NO_SUPPORT_TARGET=1.
++support_target.install(SolarSystemWindow)
++

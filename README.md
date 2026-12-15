@@ -275,6 +275,7 @@ goes in and refuses saved logins, logs and settings. The loader looks for the ga
 | [`station_gear_upgrade`](station_gear_upgrade/README.md) | UPGRADE GEAR and ADD 50 GAMMA / WORKERS buttons in the station prefab dialog (station_gear_upgrade.py, station_expansion.py). | 3 in Client | render_alias |
 | [`station_logs`](station_logs/README.md) | Station Logs tab: auto-backfill of older pages and capture of the rows (station_log_capture.py). | 9 in station_logs_client | core |
 | [`station_profile`](station_profile/README.md) | A snapshot of each player station when you undock (station_profile.py). | 2 in Client | core |
+| [`support_target`](support_target/README.md) | A separate heal target for the transference beam: H cycles squad mates and coalition members, Shift+click picks a ship; the beam fires at it while the missiles keep the enemy, and Ctrl+Space holds the beam on it (support_target.py). | 7 in Client |  |
 | [`target_info`](target_info/README.md) | Planet orbit period and a gate's sun distance and bearing in the target panel. | 6 in Client | core |
 | [`turret_arcs`](turret_arcs/README.md) | ARC RANGE: every turret's firing arc to scale at its real reach, in colours you pick, with a damage tooltip at the cursor, on the Turret Layout and in flight with ARC OVERLAY (turret_arcs.py). | 3 in Client |  |
 | [`ui_layouts`](ui_layouts/README.md) | UI LAYOUTS: save where the HUD's windows sit under a name and switch between the layouts, e.g. one per screen (ui_layouts_window.py). | 9 in Client | core |
