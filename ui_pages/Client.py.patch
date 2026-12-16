@@ -110,6 +110,9 @@
 +                        elif (self._opt_rects.get("uipanels")
 +                              and self._opt_rects["uipanels"].collidepoint(_op)):
 +                            self._options_open = False
++                            _options_mouse.on_options_closed(self)
++                            _options_fps_cap.on_options_closed(self)
++                            _options_ui_slots.on_options_closed(self)
 +                            self._ui_panels_settings_open = True
 +                            _hit = True
 

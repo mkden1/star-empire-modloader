@@ -77,33 +77,28 @@
 +                    ("capture", "  Data Capture"),   # MOD: capture_settings_panel.py
 +                    ("mods", "  Mods"),   # MOD: mods_page.py
 
-@@ # Bottom row, across both columns under the taller one. @@
--                # Close button, across both columns under the taller one.
-+                # Bottom row, across both columns under the taller one.
-                 _oy = max(_oy, _right_oy)
-
 @@ # MOD: "UI Panels..." (opens the separate show/hide page; closes @@
-                 _oy = max(_oy, _right_oy)
+                 self._opt_rects["close"] = _CR
 +                # MOD: "UI Panels..." (opens the separate show/hide page; closes
 +                # this panel first, same transition the ESC menu's own "Options"
-+                # button makes) in the right corner of the title band, which is
-+                # empty either side of "OPTIONS". It takes no row of its own: the
-+                # panel has no height to spare (his 698 sits in a 720px screen),
-+                # and it cannot share Close's row either, because vanilla's layout
-+                # test requires Close to sit below every other control
-+                # (test_csw_start_reminder).
++                # button makes). In the title band, between the tabs and
++                # "OPTIONS", so it shows on every tab and takes no row.
 +                _uipl = _cached_label("UI Panels...", (160, 210, 255), font_med)
-+                _uipb = pygame.Rect(0, _py + self._s(8), _uipl.get_width() + self._s(24), _BH2)
-+                _uipb.right = _px + _PW - _PAD
++                _uip_left = max((r.right for k, r in self._opt_rects.items()
++                                 if k.startswith("tab_")), default=_px) + self._s(8)
++                _uip_right = _px + _PW - _PAD - _title.get_width() - self._s(10)
++                _uipb = pygame.Rect(0, _py + self._s(8),
++                                    min(_uipl.get_width() + self._s(24), _uip_right - _uip_left),
++                                    self._s(26))
++                _uipb.right = _uip_right
 +                self._btn(screen, _uipb, _uipl,
 +                          fill=(20, 40, 82), border=(70, 120, 210), border_w=1, radius=4)
 +                self._opt_rects["uipanels"] = _uipb
-+
-+                # Close button
+                 if _opt_tab == "mouse":
 
 @@ elif self._capture_settings_open: @@
-                 self._opt_rects["close"] = _CR
- 
+                 _options_ui_slots.draw_overlays(self, screen, font_med, font_sm)
++
 +            elif self._capture_settings_open:
 +                # MOD: the Data Capture page (it also sets _ui_panels_settings_open, so the
 +                # outer "a menu page is open" tests already hold); drawn by its own module.
@@ -115,7 +110,6 @@
 +
 +            elif self._ui_panels_settings_open:
 +                ui_panels_page.draw(self, screen, _sw, _sh, _cached_label, font_med, font_sm)   # MOD: the UI PANELS page (ui_panels_page.py)
-+
 
 @@ if panel.get("hidden") or panel.get("minimized"): @@
 -        if panel.get("minimized"):
