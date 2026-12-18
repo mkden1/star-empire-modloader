@@ -84,7 +84,8 @@
 +        record_inventory_items(data.get("catalogue") or [])
 
 @@ record_inventory_items(self._ship_inventory) @@
-             self._solar_window.set_inventory(self._ship_inventory)
+         self._inventory_fetch_due = None
+         self._show_ship_inventory(rows)
 +        record_inventory_items(self._ship_inventory)
 
 @@ record_turret_state(data) @@

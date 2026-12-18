@@ -29,6 +29,7 @@ def _app(items, handler=None, profiler=None):
     app._handle_event = handle
     app._arena_network_event = lambda item: False
     app._arena_standby_poll = lambda: None
+    app._poll_mission_log = lambda: None
     return app
 
 
